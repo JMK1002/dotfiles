@@ -22,6 +22,7 @@
 		postgresql
 		gradle
 		maven
+		prettier
 	];
 
 	programs.java = {
