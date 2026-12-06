@@ -18,9 +18,11 @@
 			local mainMod     = "SUPER"
 
 			---- Monitors ----
-			hl.monitor({ output = "",     mode = "preferred",     position = "auto",      scale = 1 })
-			-- hl.monitor({ output = "DP-1", mode = "2560x1440@60", position = "auto-left", scale = 1 })
-			-- hl.monitor({ output = "DP-2", mode = "2560x1440@60", position = "auto-left", scale = 1 })
+			-- Fallback rule: any monitor without an explicit rule is placed to the right
+			-- of the existing ones at its preferred mode. Plug in and go.
+			hl.monitor({ output = "", mode = "preferred", position = "auto", scale = 1 })
+			hl.monitor({ output = "desc:Acer Technologies X27U X2 2524001483900", mode = "2560x1440@60", position = "auto-left", scale = 1 })
+			-- hl.monitor({ output = "desc:Dell Inc. DELL U2723QE ABC1234", mode = "preferred", position = "auto-up", scale = 1 })
 
 			---- Autostart ----
 			hl.on("hyprland.start", function()
@@ -112,9 +114,59 @@
 			---- Touchpad gesture ----
 			hl.gesture({ fingers = 3, direction = "horizontal", action = "workspace" })
 
-			---- Workspace rules ----
-			for i = 1, 5 do
-				hl.workspace_rule({ workspace = tostring(i), monitor = "eDP-1", persistent = true })
+			---- Per-monitor workspaces ----
+			-- Every monitor owns its own block of WS_PER_MONITOR workspaces, and SUPER+1..5
+			-- always means "the Nth workspace of the monitor I'm on".
+			--
+			-- Monitor "slot" 0 owns workspaces 1-5, slot 1 owns 6-10, slot 2 owns 11-15, ...
+			-- Slots are keyed by output NAME so numbering doesn't shift when monitors are
+			-- hot-plugged. List your outputs here for fixed numbering regardless of the order
+			-- they get detected in (see `hyprctl monitors`); anything not listed gets the
+			-- next free slot in the order it shows up.
+			local WS_PER_MONITOR = 5
+			local monitor_order  = { "eDP-1" }   -- e.g. { "eDP-1", "DP-1", "HDMI-A-1" }
+
+			local slots      = {}
+			local next_extra = #monitor_order
+			for i, name in ipairs(monitor_order) do
+				slots[name] = i - 1
+			end
+
+			local function slot_of(name)
+				if slots[name] == nil then
+					slots[name] = next_extra
+					next_extra  = next_extra + 1
+				end
+				return slots[name]
+			end
+
+			local function ws_id(slot, n)
+				return tostring(slot * WS_PER_MONITOR + n)
+			end
+
+			-- Bind this monitor's workspaces to it. Called for monitors already present at
+			-- config load and again whenever one is plugged in.
+			local function setup_monitor(monitor)
+				local slot = slot_of(monitor.name)
+				for n = 1, WS_PER_MONITOR do
+					hl.workspace_rule({
+						workspace  = ws_id(slot, n),
+						monitor    = monitor.name,
+						persistent = true,
+						default    = (n == 1),
+					})
+				end
+			end
+
+			for _, monitor in ipairs(hl.get_monitors()) do
+				setup_monitor(monitor)
+			end
+			hl.on("monitor.added", setup_monitor)
+
+			-- Slot of whichever monitor is focused right now (evaluated at keypress time).
+			local function active_slot()
+				local monitor = hl.get_active_monitor()
+				return slot_of(monitor and monitor.name or monitor_order[1])
 			end
 
 			---- Keybindings ----
@@ -134,11 +186,23 @@
 			hl.bind(mainMod .. " + up",    hl.dsp.focus({ direction = "up" }))
 			hl.bind(mainMod .. " + down",  hl.dsp.focus({ direction = "down" }))
 
-			for i = 1, 5 do
-				local ws = tostring(i)
-				hl.bind(mainMod .. " + " .. ws,         hl.dsp.focus({ workspace = "m~" .. ws }))
-				hl.bind(mainMod .. " + SHIFT + " .. ws, hl.dsp.window.move({ workspace = "m~" .. ws }))
+			-- Workspaces: SUPER+N focuses, SUPER+SHIFT+N sends the window, on the current monitor.
+			for n = 1, WS_PER_MONITOR do
+				local key = tostring(n)
+				hl.bind(mainMod .. " + " .. key, function()
+					hl.dispatch(hl.dsp.focus({ workspace = ws_id(active_slot(), n) }))
+				end)
+				hl.bind(mainMod .. " + SHIFT + " .. key, function()
+					hl.dispatch(hl.dsp.window.move({ workspace = ws_id(active_slot(), n), follow = true }))
+				end)
 			end
+
+			-- Monitors: SUPER+, / SUPER+. move focus to the previous / next monitor;
+			-- add SHIFT to send the focused window there.
+			hl.bind(mainMod .. " + comma",           hl.dsp.focus({ monitor = "-1" }))
+			hl.bind(mainMod .. " + period",          hl.dsp.focus({ monitor = "+1" }))
+			hl.bind(mainMod .. " + SHIFT + comma",   hl.dsp.window.move({ monitor = "-1", follow = true }))
+			hl.bind(mainMod .. " + SHIFT + period",  hl.dsp.window.move({ monitor = "+1", follow = true }))
 
 			hl.bind(mainMod .. " + F", hl.dsp.window.fullscreen({ action = "toggle" }))
 
