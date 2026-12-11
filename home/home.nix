@@ -16,6 +16,7 @@
 		../modules/gui/fileViewer.nix
 		../modules/gui/osu.nix
 		../modules/gui/gimp.nix
+		../modules/gui/postman.nix
 
 		# CLI modules
 		../modules/cli/wallust
